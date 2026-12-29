@@ -303,7 +303,7 @@ export class LocationBeacon {
 
     let mode = 'draft';
     try {
-      const href = `mailto:${encodeURIComponent(emails.join(','))}?subject=${encodeURIComponent('DATA BEACON — my last known location')}&body=${encodeURIComponent(text)}`;
+      const href = `mailto:${emails.join(',')}?subject=${encodeURIComponent('DATA BEACON — my last known location')}&body=${encodeURIComponent(text)}`;
       window.location.href = href;
       mode = 'mailto';
     } catch {
