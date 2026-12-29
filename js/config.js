@@ -15,6 +15,7 @@ const ls = {
 };
 
 export const CONFIG = {
+  appVersion: '1.1',
   backendBase: (params.get('backend') || ls.get('radar.backend', '')).replace(/\/+$/, ''),
   site: ls.get('radar.site', 'KGRR'),
   field: ls.get('radar.field', 'DBZH'),
@@ -28,10 +29,28 @@ export const CONFIG = {
   zoomSwitchKm: 150,
   beacon: {
     enabled: ls.get('radar.beacon.enabled', 'off') === 'on',
-    email: ls.get('radar.beacon.email', ''),
+    contacts: parseContacts(ls.get('radar.beacon.contacts', ''), ls.get('radar.beacon.email', '')),
     intervalS: Number(ls.get('radar.beacon.interval', 300)) || 300,
   },
 };
+
+function parseContacts(raw, legacyEmail) {
+  const out = [];
+  const add = (label, email) => {
+    const clean = String(email || '').trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) return;
+    if (out.some((c) => c.email.toLowerCase() === clean.toLowerCase())) return;
+    out.push({ label: String(label || '').trim().slice(0, 40), email: clean });
+  };
+  try {
+    const saved = JSON.parse(raw || '[]');
+    if (Array.isArray(saved)) {
+      for (const item of saved) add(item && item.label, item && item.email);
+    }
+  } catch { /* a fresh list */ }
+  if (!out.length && legacyEmail) add('Me', legacyEmail);
+  return out;
+}
 
 export function saveSetting(key, value) {
   ls.set(`radar.${key}`, String(value));

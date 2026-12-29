@@ -110,14 +110,19 @@ export async function fetchFrames(sites, field) {
     pruneFrames(CONFIG.cacheMinutes, CONFIG.maxFrames).catch(() => {});
     return { frames, source: 'live' };
   } catch (err) {
-    // Offline or backend down: fall back to the rolling IndexedDB cache.
+    // Offline or backend down: fall back to the rolling IndexedDB cache, and
+    // to the demo storm when the cache is empty (a 404 from a host that only
+    // runs the beacon API is not an error worth shouting about).
     const fallback = {};
     for (const site of sites) {
       const cached = await latestCached([site], field).catch(() => null);
       if (cached) fallback[site] = cached;
     }
     if (Object.keys(fallback).length) return { frames: fallback, source: 'cache' };
-    throw err;
+    const phase = Math.floor(Date.now() / 30000) % 12;
+    const demo = {};
+    for (const site of sites) demo[site] = demoFrame(site, field, phase);
+    return { frames: demo, source: 'demo' };
   }
 }
 

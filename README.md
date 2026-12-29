@@ -73,21 +73,29 @@ read the exact gate values.
 
 ## Safety beacon (email your last known address)
 
-Turn it on in **Settings → Safety beacon**, enter your email and an interval (60 s minimum,
-default 5 min). While it is on, the app emails your **last known address** — reverse
-geocoded from your GPS fix or the map position you set — when the beacon is switched on,
-every interval, and when you move more than ~500 m (never more than once a minute).
+Turn it on in **Settings → Data Beacon**: add one or more **contacts** (name + email; up to
+10), then tick **Arm the data beacon**. While it is armed, the app keeps a log of your last
+known position and sends your **last known address** — reverse geocoded from your GPS fix
+or the map position you set — to **every contact** when the beacon is armed, every interval
+(60 s minimum, default 5 min), and when you move more than ~500 m (never more than once a
+minute).
 
-* **Send last known address now** emails it immediately.
-* A `Beacon` chip in the header shows it is armed; Settings shows the last sent time and address.
+* **Send beacon now** sends it to the whole contact list immediately.
+* A `Beacon` chip in the header shows it is armed; Settings shows the last sent time, who
+  got it and the address.
 * It runs through `POST /api/beacon` on this project's own server (`server/index.mjs`):
   the server reverse-geocodes with OpenStreetMap Nominatim and sends the message with the
-  Resend email API.
+  Resend email API to the whole list in one message.
 * Setup: create an API key at <https://resend.com/api-keys> and enter it in the app's API
-  key list (`RESEND_API_KEY`); set `BEACON_EMAIL` if you want a default recipient. Without
-  the key the beacon answers with a clear "email is not configured yet" error instead of failing.
+  key list (`RESEND_API_KEY`); set `BEACON_EMAIL` if you want a fallback recipient. Without
+  the key the beacon answers with a clear "email is not configured yet" error. If the mail
+  service cannot send (bad key, no connection), the beacon falls back to writing the
+  message into your mail app for you to send.
 * The email contains the address, full address, coordinates with accuracy, an OpenStreetMap
   link, the UTC time and what triggered it.
+* `GET /api/diag` reports whether email is configured and whether the mail service answers;
+  `GET /api/diag/send?to=you@example.com` sends a test message and reports the mail
+  service's own error text.
 
 ## Server
 
@@ -144,3 +152,51 @@ stays small enough for 12–30 cached frames on a phone.
   elevated shear that a full volumetric mesocyclone algorithm would grade differently.
 * Voice output needs a user gesture and a silenced ringer on iOS; **Test voice** in
   Settings primes it.
+
+## House paperwork — wrapped by Sunny, Dec 29, 2026
+
+FCC-NOTICE.txt (the true receive-only notice — this app
+receives radar and alert data and transmits nothing),
+CREDITS.txt (NOAA / National Weather Service and the
+build's languages and platforms thanked by name, under
+the house acknowledgment law), COOKIE-CONSENT.txt and
+the invitation cookie (house sample, byte-identical)
+are aboard. Checked by Sunny the same day: every script
+syntax-clean, the backend compiles, the app shell and
+all modules serve.
+
+## Data Beacon — added Dec 29, 2026
+
+Captain Rick's design, built by Sunny the same day: a
+stranded outdoorsman's beacon, in Settings. Arm it (the
+switch is the on/off, per house law), name the email
+that should get your location, and the Almanac logs your
+fixes on the device (last 50). SEND BEACON NOW writes
+the message — last known address when a signal can look
+it up (OpenStreetMap Nominatim), otherwise the
+coordinates and a map link, which are an address any
+phone can open — and opens it in your mail app addressed
+and ready; the share sheet and clipboard are the other
+roads out. Honest limits are stated in the panel and in
+js/beacon.js: a web app cannot send mail by itself, and
+without any signal the on-device log is the record.
+For hunters and every outdoorsman: nobody goes out
+without a way to be found.
+
+## Price — set by Captain Rick, Dec 29, 2026
+
+$29. His words: "You can't leave your house without
+it. It works on all phones. This is serious — this is
+life-saving technology." The Data Beacon is included,
+as is every update on the same product.
+
+## Terms — the Captain's words, Dec 29, 2026
+
+The code stays the house's; buyers get the product —
+the app. $29 is for LIFETIME: one price, theirs for
+life, and the app keeps itself updated automatically
+(the service worker aboard already refreshes the shell
+when a new version is served; every update rides this
+same product, free, forever). The radar, the alerts
+and the Data Beacon stay current — a life-safety tool
+does not go stale in a hunter's pocket.

@@ -35,11 +35,13 @@ const els = {
   clearCache: $('#clear-cache'),
   closeSheet: $('#close-sheet'),
   beaconChip: $('#beacon-chip'),
-  beaconEmail: $('#beacon-email'),
-  beaconToggle: $('#beacon-toggle'),
-  beaconInterval: $('#beacon-interval'),
+  beaconContacts: $('#beacon-contacts'),
+  beaconContactLabel: $('#beacon-contact-label'),
+  beaconContactEmail: $('#beacon-contact-email'),
+  beaconAdd: $('#beacon-add'),
+  beaconArm: $('#beacon-arm'),
   beaconSend: $('#beacon-send'),
-  beaconInfo: $('#beacon-info'),
+  beaconStatus: $('#beacon-status'),
   locInfo: $('#loc-info'),
   cacheInfo: $('#cache-info'),
   toast: $('#toast'),
@@ -438,7 +440,7 @@ function setUserLocation(lat, lon, accuracy, source) {
   }
 
   updateAlertsPosition();
-  beacon.setPosition(lat, lon, accuracy);
+  beacon.setPosition(lat, lon, accuracy, source);
   const near = nearestSite(lat, lon, SITES);
   if (els.locInfo) {
     els.locInfo.textContent = near
@@ -632,8 +634,44 @@ function renderBeaconStatus() {
   const status = beacon.status();
   els.beaconChip.hidden = !status.enabled;
   els.beaconChip.title = describeBeaconStatus(status);
-  if (els.beaconInfo) els.beaconInfo.textContent = describeBeaconStatus(status);
-  if (els.beaconToggle) els.beaconToggle.checked = status.enabled;
+  if (els.beaconStatus) els.beaconStatus.textContent = describeBeaconStatus(status);
+  if (els.beaconArm) els.beaconArm.checked = status.enabled;
+}
+
+function renderBeaconContacts() {
+  if (!els.beaconContacts) return;
+  els.beaconContacts.innerHTML = '';
+  const contacts = beacon.contacts;
+  if (!contacts.length) {
+    const li = document.createElement('li');
+    li.className = 'contact-empty';
+    li.textContent = 'No contacts yet — add the email addresses that should get your location.';
+    els.beaconContacts.appendChild(li);
+    return;
+  }
+  for (const contact of contacts) {
+    const li = document.createElement('li');
+    if (contact.label) {
+      const name = document.createElement('span');
+      name.className = 'contact-name';
+      name.textContent = contact.label;
+      li.appendChild(name);
+    }
+    const email = document.createElement('span');
+    email.className = 'contact-email';
+    email.textContent = contact.email;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'contact-remove';
+    remove.textContent = 'Remove';
+    remove.addEventListener('click', () => {
+      beacon.removeContact(contact.email);
+      renderBeaconContacts();
+      renderBeaconStatus();
+    });
+    li.append(email, remove);
+    els.beaconContacts.appendChild(li);
+  }
 }
 
 /* ---- settings sheet ----------------------------------------------------- */
@@ -654,9 +692,8 @@ function openSheet() {
   els.backend.value = CONFIG.backendBase;
   els.refresh.value = Math.round(CONFIG.refreshMs / 1000);
   els.alertsToggle.checked = watcher.enabled;
-  els.beaconEmail.value = beacon.email;
-  els.beaconToggle.checked = beacon.enabled;
-  els.beaconInterval.value = beacon.intervalS;
+  els.beaconArm.checked = beacon.enabled;
+  renderBeaconContacts();
   renderBeaconStatus();
   refreshCacheInfo();
 }
@@ -732,42 +769,62 @@ els.announceTest.addEventListener('click', () => {
   watcher.announce('Test alert. Severe thunderstorm warning for Lansing, Michigan.');
 });
 
-els.beaconEmail.addEventListener('change', async () => {
-  await beacon.configure({ email: els.beaconEmail.value });
-  toast(beacon.email ? 'Beacon email saved' : 'Beacon email cleared');
+els.beaconAdd.addEventListener('click', () => {
+  const email = els.beaconContactEmail.value.trim();
+  const label = els.beaconContactLabel.value.trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    toast('Enter a contact email address first');
+    return;
+  }
+  const added = beacon.addContact(label, email);
+  els.beaconContactEmail.value = '';
+  els.beaconContactLabel.value = '';
+  renderBeaconContacts();
+  renderBeaconStatus();
+  toast(added ? `Added ${label ? `${label} — ` : ''}${email} to the beacon contacts` : 'That contact is already on the beacon list');
 });
 
-els.beaconInterval.addEventListener('change', async () => {
-  const secs = Math.min(3600, Math.max(60, Number(els.beaconInterval.value) || 300));
-  els.beaconInterval.value = secs;
-  await beacon.configure({ intervalS: secs });
+els.beaconContactEmail.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    els.beaconAdd.click();
+  }
 });
 
-els.beaconToggle.addEventListener('change', async () => {
-  await beacon.configure({ enabled: els.beaconToggle.checked, email: els.beaconEmail.value });
+els.beaconArm.addEventListener('change', async () => {
+  await beacon.configure({ enabled: els.beaconArm.checked });
   const status = beacon.status();
-  if (status.enabled && !status.hasPosition) {
-    toast('Getting a location for the beacon…', 3000);
+  if (status.enabled && !status.contacts.length) {
+    toast('Add at least one contact for the beacon first', 4500);
+  } else if (status.enabled && !status.hasPosition) {
+    toast('Getting a position fix for the beacon…', 3000);
     locateUser();
   } else if (status.enabled && status.lastError) {
     toast(status.lastError, 4500);
   } else if (status.enabled) {
-    toast(status.lastSentAt ? 'Beacon on — last known address emailed' : 'Beacon on', 3500);
+    toast(status.lastSentAt ? 'Beacon armed — last known address sent' : 'Beacon armed', 3500);
   } else {
-    toast('Beacon off');
+    toast('Beacon disarmed');
   }
+  renderBeaconStatus();
 });
 
 els.beaconSend.addEventListener('click', async () => {
   els.beaconSend.disabled = true;
-  await beacon.configure({ email: els.beaconEmail.value, intervalS: els.beaconInterval.value });
   const result = await beacon.sendNow('manual');
   els.beaconSend.disabled = false;
   const status = beacon.status();
-  if (result) {
-    toast(`Sent your location to ${status.lastTo}`, 4000);
+  const who = status.lastTo.length === 1 ? status.lastTo[0] : `${status.lastTo.length} contacts`;
+  if (!result) {
+    toast(status.lastError || 'Could not send the beacon — tap Locate or the map first', 4500);
+  } else if (result.mode === 'server') {
+    toast(`Beacon sent to ${who}`, 4000);
+  } else if (result.mode === 'mailto') {
+    toast(`Beacon written and addressed to ${who} in your mail app — tap Send there`, 5000);
+  } else if (result.mode === 'share') {
+    toast('Beacon opened in the share sheet — pick Mail and send it', 5000);
   } else {
-    toast(status.lastError || 'Could not send the beacon', 4500);
+    toast('Beacon text copied — paste it into any message and send it', 5000);
   }
   renderBeaconStatus();
 });
@@ -810,7 +867,19 @@ function scheduleRefresh() {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('sw.js').catch((err) => console.warn('SW failed', err));
+    // Self-updating apparatus (Dec 29, 2026): check for a new
+    // version every hour while the Almanac stands open, and
+    // reload once, cleanly, when it takes over — the owner
+    // never has to fetch an update by hand.
+    let swReloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (swReloaded) return;
+      swReloaded = true;
+      location.reload();
+    });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+      setInterval(() => { reg.update().catch(() => {}); }, 60 * 60 * 1000);
+    }).catch((err) => console.warn('SW failed', err));
   });
 }
 

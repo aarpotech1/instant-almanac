@@ -1,0 +1,23 @@
+INSTANT ALMANAC — CREDITS
+AARPOTECH
+
+Built by Captain Rick's road (FluidMilk), for AARPOTECH.
+Checked and recorded by Sunny.
+
+Data and their owners, thanked by name:
+  - Radar data: NOAA / National Weather Service NEXRAD
+    (WSR-88D network) — public data, provided by the
+    United States National Weather Service.
+  - Alerts: National Weather Service (api.weather.gov).
+  - Map tiles: as configured in the build, per their
+    own terms.
+  - Beacon address lookup: OpenStreetMap Nominatim
+    (openstreetmap.org) — the beacon's reverse geocoder.
+
+Languages and platforms this build stands on, thanked
+by name: JavaScript, HTML, CSS, Python, the PWA and
+Service Worker standards, IndexedDB.
+
+Every maker and provider is acknowledged under the
+house acknowledgment law: everybody on a build is
+thanked for what they provided.

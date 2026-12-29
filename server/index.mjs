@@ -58,19 +58,36 @@ function isEmail(value) {
 }
 
 async function readBody(req, limit = 16 * 1024) {
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > limit) throw new Error('request body too large');
-    chunks.push(chunk);
-  }
-  if (!chunks.length) return {};
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  } catch {
-    throw new Error('invalid JSON body');
-  }
+  return await new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let done = false;
+    const finish = (err, value) => {
+      if (done) return;
+      done = true;
+      if (err) reject(err);
+      else resolve(value);
+    };
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        finish(new Error('request body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (!chunks.length) return finish(null, {});
+      try {
+        finish(null, JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        finish(new Error('invalid JSON body'));
+      }
+    });
+    req.on('error', (err) => finish(err));
+    req.on('aborted', () => finish(new Error('request aborted')));
+  });
 }
 
 /** Reverse geocode with OpenStreetMap Nominatim (no key needed; UA required). */
@@ -137,13 +154,14 @@ function escapeHtml(value) {
 }
 
 async function sendEmail({ to, subject, text, html }) {
+  const recipients = Array.isArray(to) ? to : [to];
   const res = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${RESEND_API_KEY}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ from: BEACON_FROM, to: [to], subject, text, html }),
+    body: JSON.stringify({ from: BEACON_FROM, to: recipients, subject, text, html }),
     signal: AbortSignal.timeout(12000),
   });
   const data = await res.json().catch(() => null);
@@ -154,11 +172,68 @@ async function sendEmail({ to, subject, text, html }) {
   return data;
 }
 
+/** Accept a single email or a list (the beacon's contact list). */
+function parseRecipients(value) {
+  const raw = Array.isArray(value) ? value : (typeof value === 'string' ? value.split(',') : []);
+  const out = [];
+  for (const item of raw) {
+    const email = typeof item === 'string'
+      ? item.trim()
+      : (item && typeof item.email === 'string' ? item.email.trim() : '');
+    if (isEmail(email) && !out.includes(email)) out.push(email);
+    if (out.length >= 10) break;
+  }
+  return out;
+}
+
 async function handleApi(req, res, url) {
   const path = url.pathname;
 
   if (path === '/api/health' && req.method === 'GET') {
     return sendJson(res, 200, { ok: true, emailConfigured: Boolean(RESEND_API_KEY) });
+  }
+
+  // Self-check for the beacon: does the outside mail service answer from here?
+  if (path === '/api/diag' && req.method === 'GET') {
+    const report = {
+      ok: true,
+      node: process.version,
+      emailConfigured: Boolean(RESEND_API_KEY),
+      from: BEACON_FROM,
+      defaultTo: BEACON_EMAIL || null,
+      mailService: null,
+    };
+    if (RESEND_API_KEY) {
+      const started = Date.now();
+      try {
+        const r = await fetch('https://api.resend.com/domains', {
+          headers: { Authorization: `Bearer ${RESEND_API_KEY}` },
+          signal: AbortSignal.timeout(8000),
+        });
+        report.mailService = { status: r.status, ms: Date.now() - started };
+      } catch (err) {
+        report.mailService = { error: err.message, ms: Date.now() - started };
+      }
+    }
+    return sendJson(res, 200, report);
+  }
+
+  // Debug send through GET so a gateway problem cannot hide the mail error.
+  if (path === '/api/diag/send' && req.method === 'GET') {
+    const to = parseRecipients(url.searchParams.get('to') || BEACON_EMAIL);
+    if (!to.length) return sendJson(res, 400, { error: 'to is required' });
+    if (!RESEND_API_KEY) return sendJson(res, 503, { error: 'RESEND_API_KEY is not set' });
+    try {
+      const mail = {
+        subject: 'Instant Almanac beacon — diagnostic',
+        text: 'Diagnostic send from the Instant Almanac server.',
+        html: '<p>Diagnostic send from the Instant Almanac server.</p>',
+      };
+      const data = await sendEmail({ to, ...mail });
+      return sendJson(res, 200, { ok: true, sentTo: to, id: data && data.id });
+    } catch (err) {
+      return sendJson(res, 200, { ok: false, sentTo: to, error: err.message });
+    }
   }
 
   if (path === '/api/address' && req.method === 'GET') {
@@ -181,30 +256,47 @@ async function handleApi(req, res, url) {
       return res.end();
     }
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'use POST' });
+    console.log('[beacon] request received');
 
     let body;
     try {
       body = await readBody(req);
     } catch (err) {
+      console.warn('[beacon] bad body:', err.message);
       return sendJson(res, 400, { error: err.message });
     }
+    console.log('[beacon] body parsed', JSON.stringify(body).slice(0, 200));
 
     const lat = Number(body.lat);
     const lon = Number(body.lon);
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
       return sendJson(res, 400, { error: 'a valid GPS position (lat, lon) is required' });
     }
-    const to = isEmail(body.to) ? body.to.trim() : BEACON_EMAIL;
-    if (!isEmail(to)) {
-      return sendJson(res, 400, { error: 'a beacon email address is required' });
+    let recipients = parseRecipients(body.to !== undefined ? body.to : body.contacts);
+    if (!recipients.length) recipients = parseRecipients(BEACON_EMAIL);
+    if (!recipients.length) {
+      return sendJson(res, 400, { error: 'a beacon contact (email address) is required' });
     }
     if (!RESEND_API_KEY) {
-      return sendJson(res, 503, {
+      // Always answer 200 with JSON: some preview gateways replace 5xx
+      // responses with their own error page, and the app reads ok:false.
+      return sendJson(res, 200, {
+        ok: false,
+        sentTo: recipients,
         error: 'Email is not configured yet — add the RESEND_API_KEY key and publish again.',
       });
     }
 
+    // ?dry=1 stops after validation, ?dry=2 after geocoding — lets a gateway
+    // problem be pinned to a stage from the browser.
+    const dry = url.searchParams.get('dry');
+    if (dry === '1') {
+      return sendJson(res, 200, { ok: true, stage: 'validated', recipients });
+    }
     const geo = await reverseGeocode(lat, lon);
+    if (dry === '2') {
+      return sendJson(res, 200, { ok: true, stage: 'geocoded', recipients, address: geo.address });
+    }
     const sentAt = new Date().toISOString();
     const accuracy = Number.isFinite(Number(body.accuracy)) ? Number(body.accuracy) : null;
     const mail = beaconEmail({
@@ -218,14 +310,22 @@ async function handleApi(req, res, url) {
     });
 
     try {
-      await sendEmail({ to, subject: mail.subject, text: mail.text, html: mail.html });
+      await sendEmail({ to: recipients, subject: mail.subject, text: mail.text, html: mail.html });
     } catch (err) {
       console.error('[beacon] send failed:', err.message);
-      return sendJson(res, 502, { error: err.message });
+      return sendJson(res, 200, {
+        ok: false,
+        delivered: false,
+        error: err.message,
+        sentTo: recipients,
+        recipientCount: recipients.length,
+        address: mail.place,
+      });
     }
     return sendJson(res, 200, {
       ok: true,
-      sentTo: to,
+      sentTo: recipients,
+      recipientCount: recipients.length,
       sentAt,
       address: mail.place,
       fullAddress: geo.full,
@@ -252,10 +352,15 @@ async function serveStatic(res, pathname) {
     }
     const data = await readFile(target);
     const type = MIME[extname(target).toLowerCase()] || 'application/octet-stream';
+    const ext = extname(target).toLowerCase();
     res.writeHead(200, {
       'Content-Type': type,
       'Content-Length': data.length,
-      'Cache-Control': extname(target) === '.html' ? 'no-cache' : 'public, max-age=3600',
+      // Code and markup revalidate every load so a publish is picked up at
+      // once; images and tiles may be cached for a while.
+      'Cache-Control': ['.html', '.js', '.mjs', '.css', '.webmanifest'].includes(ext)
+        ? 'no-store'
+        : 'public, max-age=3600',
     });
     res.end(data);
   } catch {
@@ -276,9 +381,24 @@ const server = createServer(async (req, res) => {
     return await serveStatic(res, url.pathname);
   } catch (err) {
     console.error('[server] unhandled:', err);
-    if (!res.headersSent) sendJson(res, 500, { error: 'internal error' });
-    else res.end();
+    try {
+      if (!res.headersSent) sendJson(res, 500, { error: 'internal error' });
+      else res.end();
+    } catch { /* the socket is already gone */ }
   }
+});
+
+server.on('clientError', (err, socket) => {
+  console.warn('[server] client error:', err.message);
+  try { socket.end('HTTP/1.1 400 Bad Request\r\n\r\n'); } catch { /* gone */ }
+});
+
+// Keep the process alive and say so in the log rather than dying to a 502.
+process.on('unhandledRejection', (err) => {
+  console.error('[server] unhandled rejection:', err && err.message ? err.message : err);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[server] uncaught exception:', err && err.stack ? err.stack : err);
 });
 
 server.listen(PORT, '0.0.0.0', () => {

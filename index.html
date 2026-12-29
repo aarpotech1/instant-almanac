@@ -66,21 +66,24 @@
     <button id="clear-cache" type="button" class="pill">Clear offline cache</button>
     <button id="close-sheet" type="button" class="pill primary">Done</button>
   </div>
-  <h2 class="subhead">Safety beacon</h2>
-  <label>Beacon email
-    <input id="beacon-email" type="email" inputmode="email" placeholder="you@example.com" autocomplete="email" spellcheck="false">
-  </label>
+  <h2>Yours for life</h2>
+  <p class="hint">INSTANT ALMANAC is yours for life — $29, once. Never taken back, never ended next year or any year. He is a self-updating apparatus: new versions arrive automatically, and his warnings come straight from the National Weather Service, refreshed every minute. You have nothing more to do. Version 1.1.</p>
+  <h2>Data Beacon</h2>
   <label class="check">
-    <input id="beacon-toggle" type="checkbox"> Location beacon — email my last known address
+    <input id="beacon-arm" type="checkbox"> Arm the data beacon
   </label>
-  <label>Beacon interval (seconds)
-    <input id="beacon-interval" type="number" min="60" max="3600" step="60" value="300">
-  </label>
-  <p class="hint">While the beacon is on, Instant Almanac emails your last known address (reverse-geocoded from your GPS or map position) when it turns on, every interval, and when you move more than about 500 m.</p>
+  <p class="hint">The beacon logs your last known location on this device while it is armed. If you are stranded, one tap sends your beacon to every contact below — your last known address, or your coordinates and a map link when there is no signal to look the address up. With a connection, the Almanac emails that address straight to your contacts instead, on the interval and whenever you move. Captain Rick's rule: nobody goes out without a way to be found.</p>
+  <div class="contact-head">Beacon contacts (who gets your location)</div>
+  <ul id="beacon-contacts" class="contact-list"></ul>
   <div class="row wrap">
-    <button id="beacon-send" type="button" class="pill">Send last known address now</button>
+    <input id="beacon-contact-label" type="text" placeholder="Name (optional)" autocomplete="off" spellcheck="false">
+    <input id="beacon-contact-email" type="email" inputmode="email" placeholder="contact@example.com" autocomplete="email" spellcheck="false">
+    <button id="beacon-add" type="button" class="pill">Add contact</button>
   </div>
-  <p id="beacon-info" class="hint"></p>
+  <div class="row wrap">
+    <button id="beacon-send" type="button" class="pill primary">Send beacon now</button>
+  </div>
+  <p id="beacon-status" class="hint"></p>
   <p id="loc-info" class="hint"></p>
   <p id="cache-info" class="hint"></p>
 </section>
