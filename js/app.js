@@ -5,6 +5,7 @@ import { demoFrame, fetchFrames, toLayer } from './radarSource.js';
 import { cacheStats, clearCache, recentFrames } from './cache.js';
 import { AlertWatcher, alertRank, describeAlert } from './alerts.js';
 import { analyzeSweep, offsetFromRadar, valueAt } from './analysis.js';
+import { LocationBeacon, describeBeaconStatus } from './beacon.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -33,6 +34,12 @@ const els = {
   announceTest: $('#announce-test'),
   clearCache: $('#clear-cache'),
   closeSheet: $('#close-sheet'),
+  beaconChip: $('#beacon-chip'),
+  beaconEmail: $('#beacon-email'),
+  beaconToggle: $('#beacon-toggle'),
+  beaconInterval: $('#beacon-interval'),
+  beaconSend: $('#beacon-send'),
+  beaconInfo: $('#beacon-info'),
   locInfo: $('#loc-info'),
   cacheInfo: $('#cache-info'),
   toast: $('#toast'),
@@ -431,6 +438,7 @@ function setUserLocation(lat, lon, accuracy, source) {
   }
 
   updateAlertsPosition();
+  beacon.setPosition(lat, lon, accuracy);
   const near = nearestSite(lat, lon, SITES);
   if (els.locInfo) {
     els.locInfo.textContent = near
@@ -616,6 +624,18 @@ function renderBanner(features) {
   }
 }
 
+/* ---- safety beacon ------------------------------------------------------ */
+
+const beacon = new LocationBeacon({ onStatus: () => renderBeaconStatus() });
+
+function renderBeaconStatus() {
+  const status = beacon.status();
+  els.beaconChip.hidden = !status.enabled;
+  els.beaconChip.title = describeBeaconStatus(status);
+  if (els.beaconInfo) els.beaconInfo.textContent = describeBeaconStatus(status);
+  if (els.beaconToggle) els.beaconToggle.checked = status.enabled;
+}
+
 /* ---- settings sheet ----------------------------------------------------- */
 
 async function refreshCacheInfo() {
@@ -634,6 +654,10 @@ function openSheet() {
   els.backend.value = CONFIG.backendBase;
   els.refresh.value = Math.round(CONFIG.refreshMs / 1000);
   els.alertsToggle.checked = watcher.enabled;
+  els.beaconEmail.value = beacon.email;
+  els.beaconToggle.checked = beacon.enabled;
+  els.beaconInterval.value = beacon.intervalS;
+  renderBeaconStatus();
   refreshCacheInfo();
 }
 
@@ -708,6 +732,46 @@ els.announceTest.addEventListener('click', () => {
   watcher.announce('Test alert. Severe thunderstorm warning for Lansing, Michigan.');
 });
 
+els.beaconEmail.addEventListener('change', async () => {
+  await beacon.configure({ email: els.beaconEmail.value });
+  toast(beacon.email ? 'Beacon email saved' : 'Beacon email cleared');
+});
+
+els.beaconInterval.addEventListener('change', async () => {
+  const secs = Math.min(3600, Math.max(60, Number(els.beaconInterval.value) || 300));
+  els.beaconInterval.value = secs;
+  await beacon.configure({ intervalS: secs });
+});
+
+els.beaconToggle.addEventListener('change', async () => {
+  await beacon.configure({ enabled: els.beaconToggle.checked, email: els.beaconEmail.value });
+  const status = beacon.status();
+  if (status.enabled && !status.hasPosition) {
+    toast('Getting a location for the beacon…', 3000);
+    locateUser();
+  } else if (status.enabled && status.lastError) {
+    toast(status.lastError, 4500);
+  } else if (status.enabled) {
+    toast(status.lastSentAt ? 'Beacon on — last known address emailed' : 'Beacon on', 3500);
+  } else {
+    toast('Beacon off');
+  }
+});
+
+els.beaconSend.addEventListener('click', async () => {
+  els.beaconSend.disabled = true;
+  await beacon.configure({ email: els.beaconEmail.value, intervalS: els.beaconInterval.value });
+  const result = await beacon.sendNow('manual');
+  els.beaconSend.disabled = false;
+  const status = beacon.status();
+  if (result) {
+    toast(`Sent your location to ${status.lastTo}`, 4000);
+  } else {
+    toast(status.lastError || 'Could not send the beacon', 4500);
+  }
+  renderBeaconStatus();
+});
+
 els.clearCache.addEventListener('click', async () => {
   await clearCache();
   toast('Offline cache cleared');
@@ -770,6 +834,8 @@ updateModeLabel();
 
 refresh({ force: true });
 watcher.start();
+beacon.start();
+renderBeaconStatus();
 updateAlertsPosition();
 scheduleRefresh();
 

@@ -17,6 +17,7 @@
 <header id="topbar">
   <div class="title">Instant Almanac</div>
   <div id="status" class="status">starting…</div>
+  <span id="beacon-chip" class="beacon-chip" hidden>Beacon</span>
   <button id="gps" class="ghost" type="button">Locate</button>
 </header>
 
@@ -65,6 +66,21 @@
     <button id="clear-cache" type="button" class="pill">Clear offline cache</button>
     <button id="close-sheet" type="button" class="pill primary">Done</button>
   </div>
+  <h2 class="subhead">Safety beacon</h2>
+  <label>Beacon email
+    <input id="beacon-email" type="email" inputmode="email" placeholder="you@example.com" autocomplete="email" spellcheck="false">
+  </label>
+  <label class="check">
+    <input id="beacon-toggle" type="checkbox"> Location beacon — email my last known address
+  </label>
+  <label>Beacon interval (seconds)
+    <input id="beacon-interval" type="number" min="60" max="3600" step="60" value="300">
+  </label>
+  <p class="hint">While the beacon is on, Instant Almanac emails your last known address (reverse-geocoded from your GPS or map position) when it turns on, every interval, and when you move more than about 500 m.</p>
+  <div class="row wrap">
+    <button id="beacon-send" type="button" class="pill">Send last known address now</button>
+  </div>
+  <p id="beacon-info" class="hint"></p>
   <p id="loc-info" class="hint"></p>
   <p id="cache-info" class="hint"></p>
 </section>

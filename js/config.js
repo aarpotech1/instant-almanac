@@ -26,6 +26,11 @@ export const CONFIG = {
   maxFrames: 30,
   // Zoomed out past this width (km across the viewport) -> stitched mosaic.
   zoomSwitchKm: 150,
+  beacon: {
+    enabled: ls.get('radar.beacon.enabled', 'off') === 'on',
+    email: ls.get('radar.beacon.email', ''),
+    intervalS: Number(ls.get('radar.beacon.interval', 300)) || 300,
+  },
 };
 
 export function saveSetting(key, value) {

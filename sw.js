@@ -16,6 +16,7 @@ const SHELL_ASSETS = [
   './js/cache.js',
   './js/radarSource.js',
   './js/alerts.js',
+  './js/beacon.js',
 ];
 
 self.addEventListener('install', (event) => {

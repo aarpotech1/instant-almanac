@@ -6,6 +6,7 @@ import { SITES } from '../js/config.js';
 import { demoFrame, toLayer } from '../js/radarSource.js';
 import { putFrame, recentFrames, latestCached, pruneFrames, cacheStats, clearCache } from '../js/cache.js';
 import { AlertWatcher, alertRank, isSpokenEvent } from '../js/alerts.js';
+import { BEACON_MIN_INTERVAL_S, LocationBeacon, beaconEndpoints, describeBeaconStatus } from '../js/beacon.js';
 import { analyzeSweep, offsetFromRadar, polar, valueAt } from '../js/analysis.js';
 
 const results = [];
@@ -354,6 +355,94 @@ await check('AlertWatcher survives an offline poll', async () => {
   await watcher.poll();
   globalThis.fetch = realFetch;
   return 'no throw when both the feed and the proxy are unreachable';
+});
+
+/* ---- safety beacon ------------------------------------------------------ */
+
+await check('beacon endpoint resolution prefers the configured backend', () => {
+  const withBackend = beaconEndpoints('https://worker.example.com');
+  assert(withBackend[0] === 'https://worker.example.com/api/beacon', `first ${withBackend[0]}`);
+  assert(withBackend[withBackend.length - 1] === '/api/beacon', `fallback ${withBackend[withBackend.length - 1]}`);
+  const sameOriginOnly = beaconEndpoints('');
+  assert(sameOriginOnly.length === 1 && sameOriginOnly[0] === '/api/beacon', 'same-origin only expected');
+  return withBackend.join(' → ');
+});
+
+await check('beacon posts position and records the emailed address', async () => {
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, opts) => {
+    calls.push({ url, body: JSON.parse(opts.body) });
+    if (String(url).includes('/api/beacon')) {
+      return { ok: true, status: 200, json: async () => ({ ok: true, sentTo: 'me@example.com', address: '123 Main St, Lansing, MI' }) };
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+  const beacon = new LocationBeacon();
+  beacon.email = 'me@example.com';
+  beacon.intervalS = 300;
+  beacon.setPosition(42.7325, -84.5555, 12);
+  beacon.enabled = true;
+  const result = await beacon.sendNow('manual');
+  globalThis.fetch = realFetch;
+  assert(calls.length === 1, `expected 1 request, got ${calls.length}`);
+  assert(calls[0].body.lat === 42.7325 && calls[0].body.lon === -84.5555, 'coordinates not posted');
+  assert(calls[0].body.to === 'me@example.com', 'recipient not posted');
+  assert(calls[0].body.accuracy === 12, 'accuracy not posted');
+  assert(result && result.address === '123 Main St, Lansing, MI', 'address not captured');
+  assert(beacon.status().lastAddress === '123 Main St, Lansing, MI', 'status missing last address');
+  assert(beacon.status().lastError === null, 'unexpected error recorded');
+  return `posted to ${calls[0].url} — ${result.address}`;
+});
+
+await check('beacon rates itself: interval, movement and configuration errors', async () => {
+  const realFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    return { ok: true, status: 200, json: async () => ({ ok: true, sentTo: 'me@example.com', address: 'Somewhere' }) };
+  };
+  const beacon = new LocationBeacon();
+  beacon.email = 'me@example.com';
+  beacon.intervalS = 300;
+  beacon.enabled = true;
+
+  const noPosition = await beacon.sendNow('manual');
+  assert(noPosition === null && /no location/i.test(beacon.status().lastError), 'should refuse without a position');
+
+  beacon.position = { lat: 42.7325, lon: -84.5555, accuracy: null };
+  const noEmail = new LocationBeacon();
+  noEmail.enabled = true;
+  noEmail.position = beacon.position;
+  const refused = await noEmail.sendNow('manual');
+  assert(refused === null && /email/i.test(noEmail.status().lastError), 'should refuse without an email');
+
+  beacon.setPosition(42.7325, -84.5555, 10);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert(calls === 1, `initial position should send once (got ${calls})`);
+  assert(beacon.shouldSend(false) === false, 'should not resend inside the interval');
+  beacon.lastSentAt = Date.now() - 301 * 1000;
+  assert(beacon.shouldSend(false) === true, 'should send again after the interval');
+  beacon.lastSentAt = Date.now() - 10 * 1000;
+  assert(beacon.shouldSend(true) === false, `should respect the ${BEACON_MIN_INTERVAL_S}s floor on movement`);
+  globalThis.fetch = realFetch;
+  return 'first fix sends, interval and 500 m movement rules hold';
+});
+
+await check('beacon status text reports what was sent', () => {
+  const base = {
+    enabled: true, email: 'me@example.com', intervalS: 300, sending: false,
+    lastSentAt: Date.now(), lastAddress: '123 Main St, Lansing, MI', lastTo: 'me@example.com',
+    lastError: null, hasPosition: true,
+  };
+  const sent = describeBeaconStatus(base);
+  assert(/last sent just now to me@example\.com/.test(sent), sent);
+  assert(/123 Main St/.test(sent), sent);
+  const off = describeBeaconStatus({ ...base, enabled: false });
+  assert(/off/i.test(off), off);
+  const err = describeBeaconStatus({ ...base, lastError: 'Email is not configured yet' });
+  assert(/not configured/.test(err), err);
+  return sent;
 });
 
 /* ---- summary ------------------------------------------------------------ */

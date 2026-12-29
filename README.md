@@ -17,6 +17,9 @@ alerts spoken aloud and posted as notifications.
 | `js/radarSource.js` | Backend / offline-cache / demo frame sources |
 | `js/cache.js` | IndexedDB `radar_frames.v1` rolling cache + pruning |
 | `js/alerts.js` | NWS alert polling, dedupe, Web Speech announcements, OS notifications, audio ducking |
+| `js/beacon.js` | Safety beacon: emails your last known address on a schedule / on movement |
+| `server/index.mjs` | Node server: hosts the PWA + `/api/beacon`, `/api/address`, `/api/health` |
+| `Dockerfile` | Server image (the PWA is published as a server app because email needs a key) |
 | `sw.js` | Service worker: app shell, map tiles, radar data when offline |
 | `backend/radar_ingest.py` | NEXRAD chunk ingestion + NWS alerts fetcher |
 | `backend/server.py` | CORS HTTP API (`/frames`, `/mosaic`, `/alerts`) in front of the worker |
@@ -68,7 +71,35 @@ read the exact gate values.
 * Spoken readouts duck any playing `<audio>` / `<video>`; `window.radarDuck(true|false)`
   is a hook for players outside the DOM.
 
-## Running the backend
+## Safety beacon (email your last known address)
+
+Turn it on in **Settings → Safety beacon**, enter your email and an interval (60 s minimum,
+default 5 min). While it is on, the app emails your **last known address** — reverse
+geocoded from your GPS fix or the map position you set — when the beacon is switched on,
+every interval, and when you move more than ~500 m (never more than once a minute).
+
+* **Send last known address now** emails it immediately.
+* A `Beacon` chip in the header shows it is armed; Settings shows the last sent time and address.
+* It runs through `POST /api/beacon` on this project's own server (`server/index.mjs`):
+  the server reverse-geocodes with OpenStreetMap Nominatim and sends the message with the
+  Resend email API.
+* Setup: create an API key at <https://resend.com/api-keys> and enter it in the app's API
+  key list (`RESEND_API_KEY`); set `BEACON_EMAIL` if you want a default recipient. Without
+  the key the beacon answers with a clear "email is not configured yet" error instead of failing.
+* The email contains the address, full address, coordinates with accuracy, an OpenStreetMap
+  link, the UTC time and what triggered it.
+
+## Server
+
+The repository has a top-level `Dockerfile`, so FreeMilk publishes it as a **server app**:
+`node server/index.mjs` (Node 22, no dependencies) listens on `0.0.0.0:$PORT`, serves the
+static PWA from the repository root, and exposes the beacon API. Run it locally with:
+
+```bash
+RESEND_API_KEY=... node server/index.mjs
+```
+
+## Running the radar backend
 
 ```bash
 pip install -r backend/requirements.txt
