@@ -150,3 +150,14 @@ $29. His words: "You can't leave your house without
 it. It works on all phones. This is serious — this is
 life-saving technology." The Data Beacon is included,
 as is every update on the same product.
+
+## Terms — the Captain's words, Dec 29, 2026
+
+The code stays the house's; buyers get the product —
+the app. $29 is for LIFETIME: one price, theirs for
+life, and the app keeps itself updated automatically
+(the service worker aboard already refreshes the shell
+when a new version is served; every update rides this
+same product, free, forever). The radar, the alerts
+and the Data Beacon stay current — a life-safety tool
+does not go stale in a hunter's pocket.
