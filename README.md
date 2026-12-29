@@ -143,3 +143,10 @@ js/beacon.js: a web app cannot send mail by itself, and
 without any signal the on-device log is the record.
 For hunters and every outdoorsman: nobody goes out
 without a way to be found.
+
+## Price — set by Captain Rick, Dec 29, 2026
+
+$29. His words: "You can't leave your house without
+it. It works on all phones. This is serious — this is
+life-saving technology." The Data Beacon is included,
+as is every update on the same product.
