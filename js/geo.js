@@ -25,31 +25,36 @@ export function nearestSite(lat, lon, sites) {
 
 /* ---- colour ramps ------------------------------------------------------- */
 
-function buildRamp(stops) {
+/** Stops are [value, r, g, b, alpha] in field units; the LUT indexes the
+ * field's own [min, max] range so palettes line up with real gate values. */
+function buildRamp(stops, min, max) {
   const lut = new Uint8ClampedArray(256 * 4);
+  const span = (max - min) || 1;
   for (let i = 0; i < 256; i++) {
-    const t = i / 255;
+    const v = min + (i / 255) * span;
     let a = stops[0];
     let b = stops[stops.length - 1];
     for (let k = 0; k < stops.length - 1; k++) {
-      if (t >= stops[k][0] && t <= stops[k + 1][0]) { a = stops[k]; b = stops[k + 1]; break; }
+      if (v >= stops[k][0] && v <= stops[k + 1][0]) { a = stops[k]; b = stops[k + 1]; break; }
     }
-    const span = b[0] - a[0] || 1;
-    const f = Math.min(1, Math.max(0, (t - a[0]) / span));
-    const r = a[1] + (b[1] - a[1]) * f;
-    const g = a[2] + (b[2] - a[2]) * f;
-    const bl = a[3] + (b[3] - a[3]) * f;
-    const al = a[4] + (b[4] - a[4]) * f;
-    lut[i * 4] = r; lut[i * 4 + 1] = g; lut[i * 4 + 2] = bl; lut[i * 4 + 3] = al;
+    const stopSpan = b[0] - a[0] || 1;
+    const f = Math.min(1, Math.max(0, (v - a[0]) / stopSpan));
+    lut[i * 4] = a[1] + (b[1] - a[1]) * f;
+    lut[i * 4 + 1] = a[2] + (b[2] - a[2]) * f;
+    lut[i * 4 + 2] = a[3] + (b[3] - a[3]) * f;
+    lut[i * 4 + 3] = a[4] + (b[4] - a[4]) * f;
   }
   return lut;
 }
 
+/* NWS-style palettes: reflectivity in 5 dBZ bands, velocity cool-inbound /
+ * warm-outbound, correlation near 1.0 for uniform hydrometeors and dropping
+ * toward the debris/noise end below ~0.85. */
 const REFLECTIVITY_STOPS = [
-  [-30, 100, 100, 160, 0], [-20, 130, 140, 210, 90], [-10, 110, 190, 255, 150],
-  [0, 60, 200, 220, 180], [10, 40, 220, 110, 200], [20, 240, 230, 60, 215],
-  [30, 250, 170, 30, 230], [40, 240, 70, 40, 240], [50, 210, 30, 110, 245],
-  [60, 240, 120, 220, 250], [70, 255, 235, 255, 255],
+  [-30, 90, 90, 110, 0], [-20, 110, 120, 160, 90], [-10, 100, 170, 240, 140],
+  [0, 60, 190, 230, 170], [10, 40, 210, 120, 190], [20, 240, 230, 60, 205],
+  [30, 250, 170, 30, 220], [40, 240, 70, 40, 235], [50, 210, 30, 110, 240],
+  [60, 240, 120, 220, 245], [70, 255, 235, 255, 250],
 ];
 
 const VELOCITY_STOPS = [
@@ -64,38 +69,30 @@ const CORRELATION_STOPS = [
   [1.02, 200, 220, 255, 240],
 ];
 
+/** Below this reflectivity there is effectively no return (same cut the
+ * renderer and the tap readout use, so the map and the numbers agree). */
+export const ECHO_MIN_DBZ = 4;
+
 export const FIELDS = {
-  DBZH: {
-    name: 'Reflectivity (dBZ)',
-    min: -20, max: 70, unit: 'dBZ',
-    stops: REFLECTIVITY_STOPS,
-    cssGradient(stops) {
-      const parts = stops.map(([v, r, g, b]) => `rgb(${r},${g},${b}) ${(((v + 20) / 90) * 100).toFixed(1)}%`);
-      return `linear-gradient(90deg, ${parts.join(', ')})`;
-    },
-  },
-  VRADH: {
-    name: 'Radial velocity (m/s)',
-    min: -60, max: 60, unit: 'm/s',
-    stops: VELOCITY_STOPS,
-    cssGradient(stops) {
-      const parts = stops.map(([v, r, g, b]) => `rgb(${r},${g},${b}) ${(((v + 60) / 120) * 100).toFixed(1)}%`);
-      return `linear-gradient(90deg, ${parts.join(', ')})`;
-    },
-  },
-  RHOHV: {
-    name: 'Correlation coefficient',
-    min: 0.3, max: 1.0, unit: '',
-    stops: CORRELATION_STOPS,
-    cssGradient(stops) {
-      const parts = stops.map(([v, r, g, b]) => `rgb(${r},${g},${b}) ${(((v - 0.3) / 0.7) * 100).toFixed(1)}%`);
-      return `linear-gradient(90deg, ${parts.join(', ')})`;
-    },
-  },
+  DBZH: { name: 'Reflectivity (dBZ)', min: -20, max: 70, unit: 'dBZ', stops: REFLECTIVITY_STOPS },
+  VRADH: { name: 'Radial velocity (m/s)', min: -60, max: 60, unit: 'm/s', stops: VELOCITY_STOPS },
+  RHOHV: { name: 'Correlation coefficient', min: 0.3, max: 1.0, unit: '', stops: CORRELATION_STOPS },
 };
 
 export function buildLut(field) {
-  return buildRamp(FIELDS[field] ? FIELDS[field].stops : REFLECTIVITY_STOPS);
+  const f = FIELDS[field] || FIELDS.DBZH;
+  return buildRamp(f.stops, f.min, f.max);
+}
+
+/** CSS equivalent of the same palette, for the legend bar. */
+export function rampCss(field) {
+  const f = FIELDS[field] || FIELDS.DBZH;
+  const span = f.max - f.min || 1;
+  const parts = f.stops.map(([v, r, g, b]) => {
+    const pct = Math.min(100, Math.max(0, ((v - f.min) / span) * 100)).toFixed(1);
+    return `rgb(${r},${g},${b}) ${pct}%`;
+  });
+  return `linear-gradient(90deg, ${parts.join(', ')})`;
 }
 
 /* ---- polar sweep sampling ---------------------------------------------- */
@@ -122,7 +119,6 @@ export function prepareSweep(fieldData) {
     r0: nRange ? range[0] : 0,
     rStep: nRange > 1 ? (range[nRange - 1] - range[0]) / (nRange - 1) : 250,
     maxRange: nRange ? range[nRange - 1] : 0,
-    wrapped: false,
   };
 }
 

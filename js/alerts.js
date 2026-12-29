@@ -1,13 +1,25 @@
-/* NWS polygon polling + deduplicated spoken alerts with audio ducking. */
-
-const SPOKEN_EVENTS = [
-  'Tornado Warning',
-  'Severe Thunderstorm Warning',
-  'Flash Flood Warning',
-];
+/* National Weather Service alert pipeline: polling, deduplication, spoken
+ * announcements (with audio ducking) and OS notifications for emergencies. */
 
 const SEEN_KEY = 'radar.alerts.seen';
 const SEEN_TTL_MS = 3 * 60 * 60 * 1000; // forget ids after 3 hours
+
+/** Any NWS warning or emergency gets spoken; statements/advisories do not. */
+export function isSpokenEvent(event) {
+  const e = String(event || '');
+  return /warning|emergency/i.test(e);
+}
+
+/** 5 = tornado, 4 = other emergencies / severe t-storm, 3 = flash flood, 2 = other warnings. */
+export function alertRank(event) {
+  const e = String(event || '');
+  if (/tornado/i.test(e)) return 5;
+  if (/emergency/i.test(e)) return 5;
+  if (/severe thunderstorm/i.test(e)) return 4;
+  if (/flash flood/i.test(e)) return 3;
+  if (/warning/i.test(e)) return 2;
+  return 1;
+}
 
 function loadSeen() {
   try {
@@ -68,7 +80,8 @@ export class AlertWatcher {
     const lon = this.lon.toFixed(4);
     let payload = null;
 
-    // api.weather.gov is CORS-open; the backend proxy is the fallback.
+    // api.weather.gov is the authoritative NWS CAP feed and is CORS-open; the
+    // backend proxy is the fallback when the browser cannot reach it.
     try {
       const url = `https://api.weather.gov/alerts/active?point=${lat},${lon}&status=actual&message_type=alert`;
       const res = await fetch(url, { headers: { Accept: 'application/geo+json' } });
@@ -93,14 +106,34 @@ export class AlertWatcher {
       const id = feature.id || `${props.event}:${props.sent}`;
       if (!id || this.seen[id]) continue;
       this.seen[id] = Date.now();
-      if (!SPOKEN_EVENTS.includes(props.event)) continue;
+      if (!isSpokenEvent(props.event)) continue;
+
       const text = [
         props.event,
         props.areaDesc ? `for ${props.areaDesc}` : '',
       ].filter(Boolean).join(' ');
       this.announce(text, feature);
+      this.notify(feature);
     }
     saveSeen(this.seen);
+  }
+
+  /** Post an OS notification for urgent NWS alerts when the user allowed it. */
+  notify(feature) {
+    const props = feature.properties || {};
+    if (alertRank(props.event) < 3) return;
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    try {
+      const n = new Notification(props.event || 'NWS Alert', {
+        body: [props.areaDesc, props.headline].filter(Boolean).join(' — ').slice(0, 240),
+        tag: feature.id || props.event,
+        requireInteraction: true,
+      });
+      n.onclick = () => {
+        try { window.focus(); } catch { /* ignore */ }
+        n.close();
+      };
+    } catch { /* notification construction blocked */ }
   }
 
   announce(text, feature) {
@@ -171,6 +204,7 @@ export function describeAlert(feature) {
     areaDesc: p.areaDesc || '',
     severity: p.severity || '',
     expires: p.expires || p.ends || '',
-    url: feature.properties?.uri || '',
+    sender: p.senderName || 'National Weather Service',
+    url: p.uri || '',
   };
 }

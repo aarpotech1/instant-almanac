@@ -1,9 +1,10 @@
 import { CONFIG, SITES, saveSetting, siteInfo } from './config.js';
-import { FIELDS, haversineKm, nearestSite } from './geo.js';
+import { ECHO_MIN_DBZ, FIELDS, haversineKm, nearestSite, prepareSweep, rampCss } from './geo.js';
 import { RadarOverlay } from './radarLayer.js';
-import { demoFrame, fetchFrames, fetchHistory, toLayer } from './radarSource.js';
+import { demoFrame, fetchFrames, toLayer } from './radarSource.js';
 import { cacheStats, clearCache, recentFrames } from './cache.js';
-import { AlertWatcher, describeAlert } from './alerts.js';
+import { AlertWatcher, alertRank, describeAlert } from './alerts.js';
+import { analyzeSweep, offsetFromRadar, valueAt } from './analysis.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -18,6 +19,7 @@ const els = {
   legendMin: $('#legend-min'),
   legendMax: $('#legend-max'),
   legendName: $('#legend-name'),
+  readout: $('#readout'),
   controls: $('#controls'),
   site: $('#site'),
   mode: $('#mode'),
@@ -26,9 +28,12 @@ const els = {
   backend: $('#backend'),
   refresh: $('#refresh'),
   alertsToggle: $('#alerts-toggle'),
+  enableNotif: $('#enable-notif'),
+  centerLoc: $('#center-loc'),
   announceTest: $('#announce-test'),
   clearCache: $('#clear-cache'),
   closeSheet: $('#close-sheet'),
+  locInfo: $('#loc-info'),
   cacheInfo: $('#cache-info'),
   toast: $('#toast'),
 };
@@ -37,12 +42,13 @@ const state = {
   field: CONFIG.field,
   site: CONFIG.site,
   mode: CONFIG.mode,
-  coords: null, // { lat, lon } — GPS position when known
+  coords: null, // { lat, lon, accuracy } — the user's location, from GPS or the map
   frames: {},
   layers: [],
   lastSource: null,
   lastUpdate: null,
   loading: false,
+  probe: null, // last tapped map point for the readout card
 };
 
 /* ---- map ---------------------------------------------------------------- */
@@ -127,7 +133,7 @@ function updateModeLabel() {
 function updateLegend() {
   const field = FIELDS[state.field];
   els.legend.hidden = false;
-  els.legendBar.style.background = field.cssGradient(field.stops);
+  els.legendBar.style.background = rampCss(state.field);
   els.legendMin.textContent = `${field.min}${field.unit ? ` ${field.unit}` : ''}`;
   els.legendMax.textContent = `${field.max}${field.unit ? ` ${field.unit}` : ''}`;
   els.legendName.textContent = field.name;
@@ -138,9 +144,21 @@ function ageLabel(iso) {
   if (!Number.isFinite(t)) return 'unknown age';
   const mins = Math.round((Date.now() - t) / 60000);
   if (mins <= 0) return 'just now';
-  if (mins === 1) return '1 min old';
-  if (mins < 60) return `${mins} min old`;
-  return `${Math.round(mins / 60)} h old`;
+  if (mins < 60) return `${mins}m old`;
+  return `${Math.round(mins / 60)}h old`;
+}
+
+/* Prepared sweeps are expensive to rebuild, so cache one per frame+field. */
+const sweepCache = new WeakMap();
+function preparedSweep(frame, field) {
+  if (!frame || !frame.fields || !frame.fields[field]) return null;
+  let perFrame = sweepCache.get(frame);
+  if (!perFrame) {
+    perFrame = {};
+    sweepCache.set(frame, perFrame);
+  }
+  if (!perFrame[field]) perFrame[field] = prepareSweep(frame.fields[field]);
+  return perFrame[field];
 }
 
 /* ---- rendering pipeline ------------------------------------------------- */
@@ -170,13 +188,21 @@ function applyFrames(frames, source) {
   }, 0);
 
   const bits = [];
-  if (mode === 'mosaic' && shown.length > 1) bits.push(`Mosaic · ${shown.length} sites`);
+  if (mode === 'mosaic' && shown.length > 1) bits.push(`Mosaic ${shown.length} · ${state.site}`);
   else bits.push(shown[0] || state.site);
   if (newest) bits.push(ageLabel(new Date(newest).toISOString()));
-  const srcLabel = { live: 'live', cache: 'offline cache', demo: 'demo storm' }[source] || source;
+  const srcLabel = { live: 'live', cache: 'cached', demo: 'demo' }[source] || source;
   bits.push(srcLabel);
+  if (state.coords) {
+    const near = nearestSite(state.coords.lat, state.coords.lon, SITES);
+    if (near) bits.push(`you ${Math.round(near.km)} km`);
+  }
   setStatus(bits.join(' · '));
   updateModeLabel();
+
+  updateRangeRings();
+  updateFeatureMarkers();
+  if (state.probe) renderReadout(state.probe);
 }
 
 async function refresh({ force = false } = {}) {
@@ -203,6 +229,296 @@ async function refresh({ force = false } = {}) {
     state.loading = false;
   }
   refreshCacheInfo();
+}
+
+/* ---- map annotations: range rings, hazard markers, probe readout -------- */
+
+function ringCoords(lat, lon, km) {
+  const coords = [];
+  for (let az = 0; az <= 360; az += 6) {
+    const p = offsetFromRadar(lat, lon, az, km);
+    coords.push([p.lon, p.lat]);
+  }
+  return coords;
+}
+
+function updateRangeRings() {
+  if (!map.isStyleLoaded()) return;
+  const info = siteInfo(state.site);
+  if (!Number.isFinite(info.lat) || !Number.isFinite(info.lon)) return;
+  const data = {
+    type: 'FeatureCollection',
+    features: [25, 50, 100, 150].map((km) => ({
+      type: 'Feature',
+      properties: { km },
+      geometry: { type: 'LineString', coordinates: ringCoords(info.lat, info.lon, km) },
+    })),
+  };
+  const src = map.getSource('rings');
+  if (src) {
+    src.setData(data);
+    return;
+  }
+  map.addSource('rings', { type: 'geojson', data });
+  map.addLayer({
+    id: 'rings-line',
+    type: 'line',
+    source: 'rings',
+    paint: { 'line-color': 'rgba(230,238,248,0.30)', 'line-width': 1, 'line-dasharray': [2, 3] },
+  });
+}
+
+let featureMarkers = [];
+
+function updateFeatureMarkers() {
+  for (const marker of featureMarkers) marker.remove();
+  featureMarkers = [];
+
+  const frame = state.frames[state.site];
+  if (!frame) return;
+  const lat = frame.station_lat;
+  const lon = frame.station_lon;
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+
+  const features = analyzeSweep({
+    lat,
+    lon,
+    dbz: preparedSweep(frame, 'DBZH'),
+    vrad: preparedSweep(frame, 'VRADH'),
+    rhohv: preparedSweep(frame, 'RHOHV'),
+  });
+
+  // Stack labels that would land on the same spot so none is hidden.
+  const placed = [];
+  for (const feat of features) {
+    const el = document.createElement('div');
+    el.className = `feature-marker ${feat.type}`;
+    el.textContent = feat.label;
+    const pt = map.project([feat.lon, feat.lat]);
+    let stack = 0;
+    while (placed.some((p) => Math.hypot(p.x - pt.x, p.y - pt.y - stack * 38) < 34)) stack++;
+    placed.push({ x: pt.x, y: pt.y, stack });
+    const marker = new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -stack * 38] })
+      .setLngLat([feat.lon, feat.lat])
+      .addTo(map);
+    featureMarkers.push(marker);
+  }
+}
+
+function renderReadout(latLon) {
+  const { lat, lon } = latLon;
+  const frame = state.frames[state.site];
+  const info = siteInfo(state.site);
+  const radarLat = frame?.station_lat ?? info.lat;
+  const radarLon = frame?.station_lon ?? info.lon;
+
+  const parts = [];
+  let rel = null;
+  if (frame && Number.isFinite(radarLat) && Number.isFinite(radarLon)) {
+    const dbz = preparedSweep(frame, 'DBZH');
+    const vrad = preparedSweep(frame, 'VRADH');
+    const cc = preparedSweep(frame, 'RHOHV');
+    const d = valueAt(dbz, radarLat, radarLon, lat, lon);
+    const v = valueAt(vrad, radarLat, radarLon, lat, lon);
+    const c = valueAt(cc, radarLat, radarLon, lat, lon);
+    rel = d || v || c;
+    // The doppler products only exist inside echo, so gate them on the same
+    // reflectivity cut the renderer uses.
+    const inEcho = !dbz || (d !== null && d.value >= ECHO_MIN_DBZ);
+    if (inEcho) {
+      if (d) parts.push(`${d.value.toFixed(0)} dBZ`);
+      if (v) parts.push(`${v.value.toFixed(0)} m/s`);
+      if (c) parts.push(`CC ${c.value.toFixed(2)}`);
+    }
+    if (rel) {
+      parts.push(`${rel.rangeKm.toFixed(0)} km @ ${rel.azimuthDeg.toFixed(0)}° from ${state.site}`);
+      if (!inEcho) parts.unshift('no echo');
+    } else {
+      parts.push(`no echo · ${state.site}`);
+    }
+  } else {
+    parts.push('no sweep loaded');
+  }
+
+  els.readout.hidden = false;
+  els.legend.hidden = true;
+  els.readout.innerHTML = '';
+  const head = document.createElement('div');
+  head.className = 'readout-head';
+  head.textContent = `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+  const body = document.createElement('div');
+  body.className = 'readout-body';
+  body.textContent = parts.join(' · ');
+  const row = document.createElement('div');
+  row.className = 'readout-row';
+
+  const setBtn = document.createElement('button');
+  setBtn.type = 'button';
+  setBtn.className = 'pill';
+  setBtn.textContent = 'Set as my location';
+  setBtn.addEventListener('click', () => {
+    setUserLocation(lat, lon, null, 'map');
+    toast('Location set from the map');
+    state.probe = null;
+    els.readout.hidden = true;
+    els.legend.hidden = false;
+  });
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'pill';
+  closeBtn.textContent = 'Dismiss';
+  closeBtn.addEventListener('click', () => {
+    state.probe = null;
+    els.readout.hidden = true;
+    els.legend.hidden = false;
+  });
+
+  row.append(setBtn, closeBtn);
+  els.readout.append(head, body, row);
+}
+
+map.on('click', (e) => {
+  state.probe = { lat: e.lngLat.lat, lon: e.lngLat.lng };
+  renderReadout(state.probe);
+});
+
+/* ---- user location (GPS locator) ---------------------------------------- */
+
+const geoState = { watchId: null, marker: null, busy: false };
+
+function setUserLocation(lat, lon, accuracy, source) {
+  state.coords = { lat, lon, accuracy: accuracy || null };
+  if (!geoState.marker) {
+    const el = document.createElement('div');
+    el.className = 'user-marker';
+    el.innerHTML = '<span class="pulse"></span><span class="dot"></span>';
+    geoState.marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+      .setLngLat([lon, lat])
+      .addTo(map);
+  } else {
+    geoState.marker.setLngLat([lon, lat]);
+  }
+
+  if (map.isStyleLoaded()) {
+    const data = accuracy
+      ? {
+          type: 'Feature',
+          properties: {},
+          geometry: { type: 'Polygon', coordinates: [ringCoords(lat, lon, Math.max(0.2, accuracy / 1000))] },
+        }
+      : { type: 'FeatureCollection', features: [] };
+    const src = map.getSource('user-accuracy');
+    if (src) {
+      src.setData(data);
+    } else {
+      map.addSource('user-accuracy', { type: 'geojson', data });
+      map.addLayer({
+        id: 'user-accuracy-fill',
+        type: 'fill',
+        source: 'user-accuracy',
+        paint: { 'fill-color': 'rgba(76,194,255,0.12)' },
+      });
+      map.addLayer({
+        id: 'user-accuracy-line',
+        type: 'line',
+        source: 'user-accuracy',
+        paint: { 'line-color': 'rgba(76,194,255,0.55)', 'line-width': 1 },
+      });
+    }
+  }
+
+  updateAlertsPosition();
+  const near = nearestSite(lat, lon, SITES);
+  if (els.locInfo) {
+    els.locInfo.textContent = near
+      ? `Your location: ${lat.toFixed(3)}, ${lon.toFixed(3)} (${source}) — ${near.km.toFixed(0)} km from ${near.site.id}.`
+      : `Your location: ${lat.toFixed(3)}, ${lon.toFixed(3)} (${source}).`;
+  }
+  if (near && near.site.id !== state.site) {
+    selectSite(near.site.id, { fly: false, fromGps: true });
+  } else {
+    const bits = [state.site];
+    if (near) bits.push(`you ${Math.round(near.km)} km`);
+    setStatus(bits.join(' · '));
+  }
+}
+
+function locateUser() {
+  if (!navigator.geolocation) {
+    setStatus('no GPS · tap map');
+    toast('No GPS here — tap the map and choose “Set as my location”', 4000);
+    return;
+  }
+  if (geoState.busy) {
+    toast('Still looking for a GPS fix…', 2000);
+    return;
+  }
+  geoState.busy = true;
+  els.gps.disabled = true;
+  els.gps.textContent = 'Locating';
+  setStatus('locating…');
+
+  let settled = false;
+  let guard = null;
+  const finish = (message) => {
+    if (settled) return;
+    settled = true;
+    if (guard) clearTimeout(guard);
+    geoState.busy = false;
+    els.gps.disabled = false;
+    els.gps.textContent = 'Locate';
+    if (message) {
+      toast(message, 4500);
+      setStatus('no GPS · tap map');
+    }
+  };
+
+  guard = setTimeout(() => {
+    finish('No GPS fix — tap the map and choose “Set as my location”');
+  }, 10000);
+
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      finish();
+      const { latitude: lat, longitude: lon, accuracy } = pos.coords;
+      setUserLocation(lat, lon, accuracy, 'GPS');
+      map.flyTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), 8), duration: 900 });
+      startWatch();
+    },
+    (err) => {
+      const denied = err && err.code === 1;
+      finish(denied
+        ? 'Location permission denied — tap the map to set your location'
+        : 'Location unavailable — tap the map to set your location');
+    },
+    { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
+  );
+}
+
+function startWatch() {
+  if (geoState.watchId !== null || !navigator.geolocation) return;
+  geoState.watchId = navigator.geolocation.watchPosition(
+    (pos) => {
+      setUserLocation(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy, 'GPS');
+    },
+    () => {},
+    { enableHighAccuracy: true, maximumAge: 30000, timeout: 20000 }
+  );
+}
+
+function stopWatch() {
+  if (geoState.watchId === null || !navigator.geolocation) return;
+  navigator.geolocation.clearWatch(geoState.watchId);
+  geoState.watchId = null;
+}
+
+function updateAlertsPosition() {
+  const pos = state.coords || (() => {
+    const info = siteInfo(state.site);
+    return Number.isFinite(info.lat) ? { lat: info.lat, lon: info.lon } : null;
+  })();
+  if (pos) watcher.setPosition(pos.lat, pos.lon);
 }
 
 /* ---- controls ----------------------------------------------------------- */
@@ -263,15 +579,7 @@ function selectSite(siteId, { fly = true, fromGps = false } = {}) {
   refresh({ force: true });
 }
 
-function updateAlertsPosition() {
-  const pos = state.coords || (() => {
-    const info = siteInfo(state.site);
-    return Number.isFinite(info.lat) ? { lat: info.lat, lon: info.lon } : null;
-  })();
-  if (pos) watcher.setPosition(pos.lat, pos.lon);
-}
-
-/* ---- alerts ------------------------------------------------------------- */
+/* ---- alerts (National Weather Service) ---------------------------------- */
 
 const watcher = new AlertWatcher({
   backendBase: CONFIG.backendBase,
@@ -282,8 +590,9 @@ watcher.enabled = CONFIG.alerts;
 
 function renderBanner(features) {
   const list = features.map(describeAlert);
-  const tornado = list.some((a) => /tornado/i.test(a.event));
-  els.banner.classList.toggle('tor', tornado);
+  const top = list.reduce((acc, a) => Math.max(acc, alertRank(a.event)), 0);
+  els.banner.classList.toggle('tor', top >= 5);
+  els.banner.classList.toggle('svr', top === 4);
   if (!list.length) {
     els.banner.hidden = true;
     els.banner.innerHTML = '';
@@ -291,26 +600,18 @@ function renderBanner(features) {
   }
   els.banner.hidden = false;
   els.banner.innerHTML = '';
-  const sorted = list.sort((a, b) => severityRank(b) - severityRank(a));
-  for (const alert of sorted.slice(0, 4)) {
+  const sorted = list.sort((a, b) => alertRank(b.event) - alertRank(a.event));
+  for (const alert of sorted.slice(0, 5)) {
     const row = document.createElement('div');
     row.className = 'alert-row';
     const title = document.createElement('strong');
     title.textContent = alert.event;
     const detail = document.createElement('span');
-    detail.textContent = alert.areaDesc ? ` — ${alert.areaDesc}` : '';
+    const exp = alert.expires ? ` · until ${new Date(alert.expires).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : '';
+    detail.textContent = `${alert.areaDesc ? ` — ${alert.areaDesc}` : ''}${exp}`;
     row.append(title, detail);
     els.banner.appendChild(row);
   }
-}
-
-function severityRank(alert) {
-  const e = alert.event || '';
-  if (/tornado/i.test(e)) return 5;
-  if (/severe thunderstorm/i.test(e)) return 4;
-  if (/flash flood/i.test(e)) return 3;
-  if (/warning/i.test(e)) return 2;
-  return 1;
 }
 
 /* ---- settings sheet ----------------------------------------------------- */
@@ -338,6 +639,7 @@ function closeSheet() {
   els.sheet.hidden = true;
   els.controls.hidden = false;
   els.legend.hidden = false;
+  els.readout.hidden = !state.probe;
   refresh();
 }
 
@@ -355,6 +657,7 @@ els.mode.addEventListener('click', () => {
 
 els.settingsToggle.addEventListener('click', openSheet);
 els.closeSheet.addEventListener('click', closeSheet);
+els.gps.addEventListener('click', locateUser);
 
 els.backend.addEventListener('change', () => {
   const value = els.backend.value.trim().replace(/\/+$/, '');
@@ -378,6 +681,27 @@ els.alertsToggle.addEventListener('change', () => {
   if (watcher.enabled) watcher.poll();
 });
 
+els.enableNotif.addEventListener('click', async () => {
+  if (typeof Notification === 'undefined') {
+    toast('Notifications are not supported in this browser');
+    return;
+  }
+  try {
+    const permission = await Notification.requestPermission();
+    toast(permission === 'granted'
+      ? 'Emergency notifications on'
+      : 'Notifications blocked in browser settings');
+  } catch {
+    toast('Could not request notification permission');
+  }
+});
+
+els.centerLoc.addEventListener('click', () => {
+  const c = map.getCenter();
+  setUserLocation(c.lat, c.lng, null, 'map');
+  toast('Location set to map center');
+});
+
 els.announceTest.addEventListener('click', () => {
   watcher.announce('Test alert. Severe thunderstorm warning for Lansing, Michigan.');
 });
@@ -388,33 +712,10 @@ els.clearCache.addEventListener('click', async () => {
   refreshCacheInfo();
 });
 
-els.gps.addEventListener('click', () => {
-  if (!navigator.geolocation) {
-    toast('Geolocation not available');
-    return;
-  }
-  setStatus('locating…');
-  navigator.geolocation.getCurrentPosition(
-    (pos) => {
-      const { latitude: lat, longitude: lon } = pos.coords;
-      state.coords = { lat, lon };
-      const near = nearestSite(lat, lon, SITES);
-      map.flyTo({ center: [lon, lat], zoom: 8, duration: 900 });
-      if (near && near.site.id !== state.site) {
-        toast(`Nearest radar: ${near.site.id} (${near.site.name})`);
-        selectSite(near.site.id, { fly: false, fromGps: true });
-      } else {
-        updateAlertsPosition();
-      }
-      setStatus(`locked to you · ${Math.round((near?.km ?? 0))} km from ${near?.site.id ?? 'radar'}`);
-    },
-    () => setStatus('location denied — using radar site'),
-    { enableHighAccuracy: true, timeout: 10000, maximumAge: 300000 }
-  );
-});
-
 map.on('load', () => {
   overlay.schedule();
+  updateRangeRings();
+  if (state.coords) setUserLocation(state.coords.lat, state.coords.lon, state.coords.accuracy, 'saved');
 });
 
 map.on('moveend', () => {
@@ -427,6 +728,11 @@ map.on('moveend', () => {
   } else if (state.lastSource) {
     applyFrames(state.frames, state.lastSource);
   }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) stopWatch();
+  else if (state.coords) startWatch();
 });
 
 /* ---- boot + timers ------------------------------------------------------ */

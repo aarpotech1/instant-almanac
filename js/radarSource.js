@@ -31,19 +31,30 @@ function demoField(site, field, phase) {
       const dR = (rangeKm - cellRange) * 0.35;
       const core = Math.exp(-(dAz * dAz + dR * dR) / 14);
       const anvil = Math.exp(-(((rangeKm - cellRange - 25) ** 2) / 900 + (dAz * dAz) / 60));
+      let dbz = -5 + core * 68 + anvil * 26 + Math.sin(a / 7 + r / 9 + phase) * 1.5;
+      if (rangeKm > 225) dbz -= 12;
+      // Echo mask: Doppler products only exist where there is return, as in
+      // real Level II data (no signal -> no velocity / correlation gate).
+      const hasEcho = dbz >= 4;
+
       let v;
       if (field === 'DBZH') {
-        v = -5 + core * 68 + anvil * 26 + Math.sin(a / 7 + r / 9 + phase) * 1.5;
-        if (rangeKm > 225) v -= 12;
+        v = dbz;
+      } else if (!hasEcho) {
+        v = NaN;
       } else if (field === 'VRADH') {
-        const shear = (aRad - cellAzRad) * (rangeKm - 20) * 1.4;
-        v = shear * 0.35 + core * 22 * Math.sin(aRad - cellAzRad) + anvil * 8;
+        // A Rankine-like vortex couplet plus broad inbound/outbound flow, so
+        // the shear detector sees a real gate-to-gate velocity couplet.
+        const dAzDeg = a - cellAz;
+        const vortex = 52 * Math.tanh(dAzDeg / 4) * Math.exp(-((rangeKm - cellRange - 8) ** 2) / 45);
+        v = vortex + 14 * Math.sin(aRad - cellAzRad) * core + anvil * 6
+          + 1.5 * Math.sin(a / 5 + r / 11 + phase);
       } else {
-        // RHOHV: near 1.0 in rain, a debris notch down near 0.75 in the core.
-        v = 0.985 - core * 0.26 * Math.exp(-((dAz * dAz) / 30 + ((rangeKm - cellRange - 8) ** 2) / 5));
+        // RHOHV: near 1.0 in rain, a debris notch down near 0.80 in the core.
+        v = 0.985 - core * 0.32 * Math.exp(-((dAz * dAz) / 30 + ((rangeKm - cellRange - 8) ** 2) / 5));
         if (rangeKm > 200) v -= 0.05;
       }
-      row[r] = Math.round(v * 10) / 10;
+      row[r] = Number.isFinite(v) ? Math.round(v * 10) / 10 : NaN;
     }
     values.push(row);
   }
@@ -52,13 +63,19 @@ function demoField(site, field, phase) {
 
 export function demoFrame(site, field, phase = 0) {
   const info = siteInfo(site);
+  // All three products are generated so the analysis markers and the tap
+  // readout work in demo mode too; the overlay only paints `field`.
   return {
     site,
     volume: `demo-${phase}`,
     station_lat: info.lat || 42.8939,
     station_lon: info.lon || -85.5449,
     generated_utc: new Date().toISOString(),
-    fields: { [field]: demoField(site, field, phase) },
+    fields: {
+      DBZH: demoField(site, 'DBZH', phase),
+      VRADH: demoField(site, 'VRADH', phase),
+      RHOHV: demoField(site, 'RHOHV', phase),
+    },
     demo: true,
   };
 }

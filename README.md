@@ -1,29 +1,72 @@
-# Handheld Radar
+# Instant Almanac
 
 A storm-day radar PWA: single-site NEXRAD 0.5° sweeps (reflectivity, radial velocity,
-correlation coefficient), a stitched mosaic when zoomed out, a rolling 60-minute
-offline cache, and spoken NWS warnings.
+correlation coefficient), a stitched mosaic when zoomed out, a rolling 60-minute offline
+cache, GPS location lock, automatic storm-feature detection, and National Weather Service
+alerts spoken aloud and posted as notifications.
 
 ## Layout
 
 | Path | What it is |
 | --- | --- |
 | `index.html`, `css/app.css` | App shell and map/controls UI |
-| `js/app.js` | Wiring: map, site lock, mode switching, settings, timers |
+| `js/app.js` | Wiring: map, GPS locator, site lock, mode switching, readout, settings |
 | `js/radarLayer.js` | Polar-sweep renderer (azimuth × range → map pixels) |
 | `js/geo.js` | Haversine, nearest-site, colour ramps, sweep sampling |
+| `js/analysis.js` | Point sampling + feature detection (hail core, mesocyclone, debris signature) |
 | `js/radarSource.js` | Backend / offline-cache / demo frame sources |
 | `js/cache.js` | IndexedDB `radar_frames.v1` rolling cache + pruning |
-| `js/alerts.js` | NWS alert polling, dedupe, Web Speech announcements, audio ducking |
+| `js/alerts.js` | NWS alert polling, dedupe, Web Speech announcements, OS notifications, audio ducking |
 | `sw.js` | Service worker: app shell, map tiles, radar data when offline |
 | `backend/radar_ingest.py` | NEXRAD chunk ingestion + NWS alerts fetcher |
 | `backend/server.py` | CORS HTTP API (`/frames`, `/mosaic`, `/alerts`) in front of the worker |
+| `tests/browser-tests.html` | In-browser diagnostics (open from the preview) |
 
 ## Running the app
 
 Open the preview with **Run**. With no backend configured the app runs in **demo mode**:
-it generates a synthetic supercell so the loop, product switching and alerts UI all work.
-Alerts still come from the real `api.weather.gov/alerts/active` feed for the selected point.
+it generates a synthetic supercell (all three products) so the loop, product switching,
+feature markers and readout work offline. NWS alerts are always live from
+`api.weather.gov` for your location or the locked radar site.
+
+## GPS locator
+
+* **Locate** asks for a GPS fix (14 s guard so a denied or silent fix never hangs).
+  On success it drops a pulsing marker with an accuracy circle, locks the nearest
+  WSR-88D site (Lansing → KGRR; Detroit → KDTX), points the NWS alert feed at your
+  coordinates, and keeps watching while the app is on screen.
+* **Tap the map** for a readout (dBZ / m/s / correlation, range and azimuth from the
+  radar) and **Set as my location** — the manual fallback when GPS is unavailable.
+* **Use map center as my location** in Settings does the same for the current centre.
+
+## Radar analysis
+
+On every refresh the primary site's 0.5° sweeps are scanned for interpretable features,
+drawn as map markers:
+
+* **Hail core** — reflectivity local maximum ≥ 60 dBZ.
+* **Mesocyclone** — azimuthal shear |dV/ds| ≥ 8×10⁻³ s⁻¹ across a gate-to-gate velocity
+  couplet (opposite signs at neighbouring azimuths, beyond the 5 km clutter ring).
+* **Debris signature (TDS)** — a mesocyclone collocated with reflectivity ≥ 40 dBZ and
+  correlation coefficient ≤ 0.85, the classic tornadic debris signature.
+
+Palettes are in field units (NWS-style 5 dBZ reflectivity bands, cool-inbound /
+warm-outbound velocity, correlation near 1.0 for uniform hydrometeors). Tap the map to
+read the exact gate values.
+
+## National Weather Service alerts
+
+* Polled every 60 s from `https://api.weather.gov/alerts/active?point={lat},{lon}`
+  (CORS-open, `status=actual&message_type=alert`); the backend `/alerts` proxy is the
+  fallback. The worker also resolves the forecast office via `/points/{lat},{lon}`.
+* Every **warning or emergency** is spoken once per `feature.id` (ids remembered for
+  3 hours) and posted as an OS notification when notifications are enabled in Settings
+  (Tornado, Severe Thunderstorm, Flash Flood, Extreme Wind, Special Marine, etc.).
+  Statements and advisories show in the banner but stay silent.
+* The banner ranks by severity (tornado/emergency → severe → flash flood → other
+  warnings) and shows the area and expiry time.
+* Spoken readouts duck any playing `<audio>` / `<video>`; `window.radarDuck(true|false)`
+  is a hook for players outside the DOM.
 
 ## Running the backend
 
@@ -45,8 +88,6 @@ Then open the app with `?backend=https://your-host:8080` (or set the API base in
 * MRMS mosaic: `s3://noaa-mrms-pds` (`arn:aws:sns:us-east-1:123901341784:NewMRMSObject`,
   every 2 min) for a true CONUS composite. This build stitches the nearest sites' 0.5°
   sweeps instead, which needs no extra decoder and works with the same payload.
-* NWS: `/points/{lat},{lon}` for the forecast office and `/alerts/active?point=` for the
-  polygons (polled every 60 s).
 
 Sweeps are decimated to 1° azimuth × 500 m range before leaving the worker, so a frame
 stays small enough for 12–30 cached frames on a phone.
@@ -60,10 +101,6 @@ stays small enough for 12–30 cached frames on a phone.
 * **Offline**: frames are written to IndexedDB (`radar_frames.v1`) and pruned to 60 minutes
   / 30 frames; the service worker serves cached map tiles and radar payloads when the
   network drops.
-* **Spoken alerts**: Tornado, Severe Thunderstorm and Flash Flood warnings are announced
-  once per `feature.id` (remembered for 3 hours) via `speechSynthesis`, with any playing
-  `<audio>` / `<video>` ducked while the readout runs. `window.radarDuck(true|false)` is a
-  hook for players outside the DOM.
 
 ## Notes / limits
 
@@ -72,5 +109,7 @@ stays small enough for 12–30 cached frames on a phone.
   on any MapLibre version.
 * Basemap tiles come from OpenStreetMap and need a connection on first view; they are
   cached by the service worker afterwards.
-* Voice output needs a user gesture and an unlocked ringer on iOS; the Test voice button
-  in Settings primes it.
+* Feature detection runs on the single 0.5° tilt only (no volume scan), so it can flag
+  elevated shear that a full volumetric mesocyclone algorithm would grade differently.
+* Voice output needs a user gesture and a silenced ringer on iOS; **Test voice** in
+  Settings primes it.

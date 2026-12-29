@@ -25,7 +25,7 @@ import xradar as xd
 
 S3 = boto3.client("s3", region_name="us-east-1", config=Config(signature_version=UNSIGNED))
 CHUNKS_BUCKET = "unidata-nexrad-level2-chunks"
-NWS_UA = "ArpotechHandheldRadar/1.0 (contact@example.com)"
+NWS_UA = "InstantAlmanac/1.0 (contact@example.com)"
 FIELDS = ("DBZH", "VRADH", "RHOHV")
 
 # Target resolutions for the wire format: 1 deg azimuth x ~0.5 km range.

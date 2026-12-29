@@ -1,10 +1,18 @@
 {
-  "name": "Handheld Radar",
-  "short_name": "Radar",
-  "description": "Storm-day handheld radar: NEXRAD single-site sweeps, stitched mosaic, offline rolling cache and spoken NWS warnings.",
+  "name": "Instant Almanac",
+  "short_name": "Almanac",
+  "description": "Storm-day radar and National Weather Service alerts: NEXRAD single-site sweeps, stitched mosaic, offline rolling cache and spoken warnings.",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#0b0f14",
   "theme_color": "#0b0f14",
-  "orientation": "any"
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
 }

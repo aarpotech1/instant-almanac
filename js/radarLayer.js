@@ -4,9 +4,9 @@
  * painted per pixel in map space. Switching DBZH / VRADH / RHOHV only swaps
  * the colour LUT and repaints from the already-loaded sweep: zero re-download.
  */
-import { buildLut, FIELDS, sampleSweep } from './geo.js';
+import { buildLut, ECHO_MIN_DBZ, FIELDS, sampleSweep } from './geo.js';
 
-const DRAW_MIN = { DBZH: 4, VRADH: -Infinity, RHOHV: 0 };
+const DRAW_MIN = { DBZH: ECHO_MIN_DBZ, VRADH: -Infinity, RHOHV: 0 };
 
 export class RadarOverlay {
   constructor(map, canvas) {
@@ -59,11 +59,15 @@ export class RadarOverlay {
     const cssW = Math.max(1, Math.round(rect.width));
     const cssH = Math.max(1, Math.round(rect.height));
 
-    // Downsample the working canvas so the per-pixel polar math stays cheap
-    // on a phone while the sweep stays sharp enough to read a hook echo.
-    const step = Math.max(1, Math.round(Math.max(cssW, cssH) / 540));
-    const w = Math.ceil(cssW / step);
-    const h = Math.ceil(cssH / step);
+    // Render at up to 1.5x CSS resolution so the sweep is sharp on a phone.
+    // A single-site sweep keeps full resolution; a 6-site mosaic trades a
+    // little sharpness for a smooth pan.
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+    const target = this.layers.length > 1 ? 900 : 1600;
+    const step = Math.max(1, (Math.max(cssW, cssH) * dpr) / target);
+    const cssStep = step / dpr;
+    const w = Math.max(1, Math.round(cssW / cssStep));
+    const h = Math.max(1, Math.round(cssH / cssStep));
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
@@ -77,13 +81,13 @@ export class RadarOverlay {
     // Mercator is separable: one unproject per column / per row is enough.
     const lngs = new Float64Array(w);
     const lats = new Float64Array(h);
-    for (let x = 0; x < w; x++) lngs[x] = map.unproject([x * step, 0]).lng;
-    for (let y = 0; y < h; y++) lats[y] = map.unproject([0, y * step]).lat;
+    for (let x = 0; x < w; x++) lngs[x] = map.unproject([x * cssStep, 0]).lng;
+    for (let y = 0; y < h; y++) lats[y] = map.unproject([0, y * cssStep]).lat;
 
     const img = ctx.createImageData(w, h);
     const data = img.data;
     for (const layer of this.layers) {
-      this.paintLayer(layer, data, w, h, step, lngs, lats);
+      this.paintLayer(layer, data, w, h, cssStep, lngs, lats);
     }
     // Global opacity for the whole overlay, keeping per-pixel values intact.
     if (this.opacity < 1) {

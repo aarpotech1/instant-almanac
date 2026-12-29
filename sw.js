@@ -11,6 +11,7 @@ const SHELL_ASSETS = [
   './js/app.js',
   './js/config.js',
   './js/geo.js',
+  './js/analysis.js',
   './js/radarLayer.js',
   './js/cache.js',
   './js/radarSource.js',

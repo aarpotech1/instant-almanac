@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Handheld Radar</title>
+<title>Instant Almanac</title>
 <meta name="theme-color" content="#0b0f14">
+<meta name="description" content="Storm-day radar and National Weather Service alerts: NEXRAD sweeps, a stitched mosaic, offline cache and spoken warnings.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <link rel="stylesheet" href="css/app.css">
@@ -14,7 +15,7 @@
 <canvas id="radar" aria-hidden="true"></canvas>
 
 <header id="topbar">
-  <div class="title">Handheld Radar</div>
+  <div class="title">Instant Almanac</div>
   <div id="status" class="status">starting…</div>
   <button id="gps" class="ghost" type="button">Locate</button>
 </header>
@@ -27,6 +28,8 @@
   <div id="legend-name" class="legend-name">-</div>
 </div>
 
+<div id="readout" class="readout" hidden></div>
+
 <footer id="controls">
   <div class="segment" role="group" aria-label="Radar product">
     <button data-field="DBZH" type="button" class="on">Reflectivity</button>
@@ -34,7 +37,7 @@
     <button data-field="RHOHV" type="button">Correlation</button>
   </div>
   <div class="row">
-    <button id="mode" type="button" class="pill">Mosaic</button>
+    <button id="mode" type="button" class="pill">Auto · Mosaic</button>
     <select id="site" aria-label="Radar site"></select>
     <button id="settings-toggle" type="button" class="pill">Settings</button>
   </div>
@@ -50,13 +53,19 @@
     <input id="refresh" type="number" min="30" max="600" step="30" value="120">
   </label>
   <label class="check">
-    <input id="alerts-toggle" type="checkbox" checked> Spoken tornado / severe / flash-flood alerts
+    <input id="alerts-toggle" type="checkbox" checked> Spoken National Weather Service warnings
   </label>
-  <div class="row">
+  <p class="hint">Alerts come from <code>api.weather.gov</code> for your location or the locked radar site, polled every 60 seconds. Tornado, severe thunderstorm, flash flood and emergency warnings are spoken and posted as notifications.</p>
+  <div class="row wrap">
+    <button id="enable-notif" type="button" class="pill">Enable notifications</button>
+    <button id="center-loc" type="button" class="pill">Use map center as my location</button>
+  </div>
+  <div class="row wrap">
     <button id="announce-test" type="button" class="pill">Test voice</button>
     <button id="clear-cache" type="button" class="pill">Clear offline cache</button>
     <button id="close-sheet" type="button" class="pill primary">Done</button>
   </div>
+  <p id="loc-info" class="hint"></p>
   <p id="cache-info" class="hint"></p>
 </section>
 
