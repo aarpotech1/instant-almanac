@@ -746,7 +746,19 @@ function scheduleRefresh() {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('sw.js').catch((err) => console.warn('SW failed', err));
+    // Self-updating apparatus (Dec 29, 2026): check for a new
+    // version every hour while the Almanac stands open, and
+    // reload once, cleanly, when it takes over — the owner
+    // never has to fetch an update by hand.
+    let swReloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (swReloaded) return;
+      swReloaded = true;
+      location.reload();
+    });
+    navigator.serviceWorker.register('sw.js').then((reg) => {
+      setInterval(() => { reg.update().catch(() => {}); }, 60 * 60 * 1000);
+    }).catch((err) => console.warn('SW failed', err));
   });
 }
 

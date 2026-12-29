@@ -1,7 +1,7 @@
 /* Service worker: app shell cache, map tile cache, radar frame cache. */
-const SHELL = 'radar-shell-v1';
-const TILES = 'radar-tiles-v1';
-const DATA = 'radar-data-v1';
+const SHELL = 'radar-shell-v2';
+const TILES = 'radar-tiles-v2';
+const DATA = 'radar-data-v2';
 
 const SHELL_ASSETS = [
   './',
@@ -16,6 +16,7 @@ const SHELL_ASSETS = [
   './js/cache.js',
   './js/radarSource.js',
   './js/alerts.js',
+  './js/beacon.js',
 ];
 
 self.addEventListener('install', (event) => {
@@ -55,7 +56,19 @@ self.addEventListener('fetch', (event) => {
 
   const shellPaths = SHELL_ASSETS.filter((a) => a !== './').map((a) => new URL(a, self.location.href).pathname);
   if (shellPaths.includes(url.pathname)) {
-    event.respondWith(caches.match(req).then((hit) => hit || fetch(req)));
+    // Self-updating apparatus (Dec 29, 2026): serve the cache at
+    // once, refresh it in the background — a new version lands
+    // by itself on the next open, no hand on it required.
+    event.respondWith(
+      caches.open(SHELL).then(async (cache) => {
+        const hit = await cache.match(req);
+        const refresh = fetch(req).then((res) => {
+          if (res && res.ok) cache.put(req, res.clone());
+          return res;
+        }).catch(() => null);
+        return hit || (await refresh) || Response.error();
+      })
+    );
     return;
   }
 

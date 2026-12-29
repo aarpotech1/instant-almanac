@@ -15,6 +15,7 @@ const ls = {
 };
 
 export const CONFIG = {
+  appVersion: '1.1',
   backendBase: (params.get('backend') || ls.get('radar.backend', '')).replace(/\/+$/, ''),
   site: ls.get('radar.site', 'KGRR'),
   field: ls.get('radar.field', 'DBZH'),
