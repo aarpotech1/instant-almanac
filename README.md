@@ -125,3 +125,21 @@ the invitation cookie (house sample, byte-identical)
 are aboard. Checked by Sunny the same day: every script
 syntax-clean, the backend compiles, the app shell and
 all modules serve.
+
+## Data Beacon — added Dec 29, 2026
+
+Captain Rick's design, built by Sunny the same day: a
+stranded outdoorsman's beacon, in Settings. Arm it (the
+switch is the on/off, per house law), name the email
+that should get your location, and the Almanac logs your
+fixes on the device (last 50). SEND BEACON NOW writes
+the message — last known address when a signal can look
+it up (OpenStreetMap Nominatim), otherwise the
+coordinates and a map link, which are an address any
+phone can open — and opens it in your mail app addressed
+and ready; the share sheet and clipboard are the other
+roads out. Honest limits are stated in the panel and in
+js/beacon.js: a web app cannot send mail by itself, and
+without any signal the on-device log is the record.
+For hunters and every outdoorsman: nobody goes out
+without a way to be found.

@@ -11,6 +11,8 @@ Data and their owners, thanked by name:
   - Alerts: National Weather Service (api.weather.gov).
   - Map tiles: as configured in the build, per their
     own terms.
+  - Beacon address lookup: OpenStreetMap Nominatim
+    (openstreetmap.org) — the beacon's reverse geocoder.
 
 Languages and platforms this build stands on, thanked
 by name: JavaScript, HTML, CSS, Python, the PWA and

@@ -65,6 +65,18 @@
     <button id="clear-cache" type="button" class="pill">Clear offline cache</button>
     <button id="close-sheet" type="button" class="pill primary">Done</button>
   </div>
+  <h2>Data Beacon</h2>
+  <label class="check">
+    <input id="beacon-arm" type="checkbox"> Arm the data beacon
+  </label>
+  <p class="hint">The beacon logs your last known location on this device while it is armed. If you are stranded, one tap writes your beacon email — your last known address, or your coordinates and a map link when there is no signal to look the address up — and opens it in your mail app for you to send. Captain Rick's rule: nobody goes out without a way to be found.</p>
+  <label>Beacon email (who should get your location)
+    <input id="beacon-email" type="email" placeholder="you@example.com" autocomplete="email" spellcheck="false">
+  </label>
+  <div class="row wrap">
+    <button id="beacon-send" type="button" class="pill primary">Send beacon now</button>
+  </div>
+  <p id="beacon-status" class="hint"></p>
   <p id="loc-info" class="hint"></p>
   <p id="cache-info" class="hint"></p>
 </section>
@@ -72,6 +84,7 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="js/beacon.js"></script>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>
