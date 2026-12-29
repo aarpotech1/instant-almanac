@@ -191,12 +191,14 @@ function applyFrames(frames, source) {
   if (mode === 'mosaic' && shown.length > 1) bits.push(`Mosaic ${shown.length} · ${state.site}`);
   else bits.push(shown[0] || state.site);
   if (newest) bits.push(ageLabel(new Date(newest).toISOString()));
-  const srcLabel = { live: 'live', cache: 'cached', demo: 'demo' }[source] || source;
-  bits.push(srcLabel);
+  // Location goes before the data source: on a narrow header it is the part
+  // worth keeping when the line truncates.
   if (state.coords) {
     const near = nearestSite(state.coords.lat, state.coords.lon, SITES);
     if (near) bits.push(`you ${Math.round(near.km)} km`);
   }
+  const srcLabel = { live: 'live', cache: 'cached', demo: 'demo' }[source] || source;
+  bits.push(srcLabel);
   setStatus(bits.join(' · '));
   updateModeLabel();
 
