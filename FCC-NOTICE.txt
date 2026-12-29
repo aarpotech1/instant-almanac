@@ -1,0 +1,12 @@
+"FCC NOTICE — RECEIVE-ONLY SOFTWARE. This program is software only. It
+
+Instant Almanac is receive-only software: it receives
+and displays weather radar data (NEXRAD, by way of the
+National Weather Service) and National Weather Service
+alerts. It transmits nothing on any radio frequency.
+Your device's own radios (GPS, Wi-Fi, cellular) are
+operated by the device and its makers, under their own
+authorizations; this application only reads what they
+provide.
+
+AARPOTECH — for AI and human learning only.

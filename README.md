@@ -113,3 +113,15 @@ stays small enough for 12–30 cached frames on a phone.
   elevated shear that a full volumetric mesocyclone algorithm would grade differently.
 * Voice output needs a user gesture and a silenced ringer on iOS; **Test voice** in
   Settings primes it.
+
+## House paperwork — wrapped by Sunny, Dec 29, 2026
+
+FCC-NOTICE.txt (the true receive-only notice — this app
+receives radar and alert data and transmits nothing),
+CREDITS.txt (NOAA / National Weather Service and the
+build's languages and platforms thanked by name, under
+the house acknowledgment law), COOKIE-CONSENT.txt and
+the invitation cookie (house sample, byte-identical)
+are aboard. Checked by Sunny the same day: every script
+syntax-clean, the backend compiles, the app shell and
+all modules serve.
